@@ -1,0 +1,758 @@
+PS D:\AI\Nixo-Tele-Assist> cd D:\AI\Nixo-Tele-Assist
+..venv\Scripts\Activate.ps1
+"=== app\ai\types.py ==="; Get-Content "app\ai\types.py"
+"=== app\ai\adapters.py ==="; Get-Content "app\ai\adapters.py"
+"=== app\ai\router.py ==="; Get-Content "app\ai\router.py"
+"=== app\config\settings.py ==="; Get-Content "app\config\settings.py"
+python -c "import httpx, os; h={'Authorization':'Bearer ' + (os.getenv('BANSOS_API_KEY') or 'bansos')}; print('MODELS:', httpx.get('http://127.0.0.1:17070/v1/models', headers=h, timeout=15).text); r=httpx.post('http://127.0.0.1:17070/v1/chat/completions', headers=h, json={'model':'default','messages':[{'role':'user','content':'ping'}],'max_tokens':16}, timeout=30); print('DEFAULT:', r.status_code, r.text)"
+python -m compileall -q app
+pytest -v tests\phase14 tests\phase15 tests\phase4
+=== app\ai\types.py ===
+from future import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal
+
+@dataclass(slots=True)
+class ChatMessage:
+role: Literal["system", "user", "assistant"]
+content: str
+
+@dataclass(slots=True)
+class AIRequest:
+messages: list[ChatMessage]
+max_tokens: int = 1500
+temperature: float = 0.4
+timeout_sec: int | None = None
+max_cost_usd: float = 0.50
+# Request context is used for routing, audit and per-user provider policies.
+purpose: str = "generic"
+user_id: int | None = None
+
+@dataclass(slots=True)
+class AIResponse:
+text: str
+provider: str
+model: str
+tokens_in: int = 0
+tokens_out: int = 0
+cost_usd: float = 0.0
+fallback_used: bool = False
+attempts: list[str] = field(default_factory=list)
+# End-to-end provider call duration measured by ProviderRouter (milliseconds).
+latency_ms: int = 0
+# Provider response details such as requested_model / returned_model.
+metadata: dict[str, object] = field(default_factory=dict)
+
+@dataclass(slots=True)
+class ProviderSpec:
+name: str
+provider_type: str
+api_key: str
+primary_model: str
+backup_model: str | None = None
+base_url: str | None = None
+priority: int = 100
+timeout_sec: int = 45
+max_tokens: int = 2048
+max_cost_usd: float = 0.50
+max_retries: int = 2
+input_cost_per_1m: float = 0.0
+output_cost_per_1m: float = 0.0
+=== app\ai\adapters.py ===
+from future import annotations
+
+import asyncio
+from typing import Protocol
+
+from app.ai.types import AIRequest, AIResponse, ProviderSpec
+
+class BaseAIAdapter(Protocol):
+async def generate(self, spec: ProviderSpec, request: AIRequest, *, model: str) -> AIResponse: ...
+
+def _estimate_cost(spec: ProviderSpec, tokens_in: int, tokens_out: int) -> float:
+return (
+(tokens_in / 1_000_000.0) * spec.input_cost_per_1m
++ (tokens_out / 1_000_000.0) * spec.output_cost_per_1m
+)
+
+class OpenAICompatibleAdapter:
+async def generate(self, spec: ProviderSpec, request: AIRequest, *, model: str) -> AIResponse:
+from openai import AsyncOpenAI
+
+effective_timeout = float(request.timeout_sec or spec.timeout_sec)  
+    client = AsyncOpenAI(  
+        api_key=spec.api_key or "ollama",  
+        base_url=spec.base_url or "https://api.openai.com/v1",  
+        timeout=effective_timeout,  
+        max_retries=0,  
+    )  
+    try:  
+        completion = await client.chat.completions.create(  
+            model=model,  
+            messages=[{"role": m.role, "content": m.content} for m in request.messages],  
+            max_tokens=min(request.max_tokens, spec.max_tokens),  
+            temperature=request.temperature,  
+        )  
+    finally:  
+        await client.close()  
+
+    if not completion.choices:  
+        raise ValueError(f"No choices returned by {spec.name}/{model}")  
+    text = (completion.choices[0].message.content or "").strip()  
+    if not text:  
+        raise ValueError(f"Empty text returned by {spec.name}/{model}")  
+
+    usage = completion.usage  
+    t_in = int(getattr(usage, "prompt_tokens", 0) or 0)  
+    t_out = int(getattr(usage, "completion_tokens", 0) or 0)  
+    returned_model = str(getattr(completion, "model", None) or model)  
+    return AIResponse(  
+        text=text, provider=spec.name, model=returned_model,  
+        tokens_in=t_in, tokens_out=t_out, cost_usd=_estimate_cost(spec, t_in, t_out),  
+        metadata={"requested_model": model, "returned_model": returned_model},  
+    )
+
+class GeminiAdapter:
+async def generate(self, spec: ProviderSpec, request: AIRequest, *, model: str) -> AIResponse:
+from google import genai
+from google.genai import types
+
+effective_timeout = float(request.timeout_sec or spec.timeout_sec)  
+    client = genai.Client(api_key=spec.api_key)  
+    system_parts = [m.content for m in request.messages if m.role == "system"]  
+    contents = [f"{m.role.upper()}: {m.content}" for m in request.messages if m.role != "system"]  
+    cfg = types.GenerateContentConfig(  
+        system_instruction="\n\n".join(system_parts) if system_parts else None,  
+        temperature=request.temperature,  
+        max_output_tokens=min(request.max_tokens, spec.max_tokens),  
+    )  
+    resp = await asyncio.wait_for(  
+        client.aio.models.generate_content(model=model, contents="\n\n".join(contents), config=cfg),  
+        timeout=effective_timeout,  
+    )  
+    text = (getattr(resp, "text", None) or "").strip()  
+    if not text:  
+        raise ValueError(f"Empty text returned by {spec.name}/{model}")  
+    meta = getattr(resp, "usage_metadata", None)  
+    t_in = int(getattr(meta, "prompt_token_count", 0) or 0)  
+    t_out = int(getattr(meta, "candidates_token_count", 0) or 0)  
+    returned_model = str(getattr(resp, "model", None) or model)  
+    return AIResponse(  
+        text=text, provider=spec.name, model=returned_model,  
+        tokens_in=t_in, tokens_out=t_out, cost_usd=_estimate_cost(spec, t_in, t_out),  
+        metadata={"requested_model": model, "returned_model": returned_model},  
+    )
+
+class AnthropicAdapter:
+async def generate(self, spec: ProviderSpec, request: AIRequest, *, model: str) -> AIResponse:
+from anthropic import AsyncAnthropic
+
+effective_timeout = float(request.timeout_sec or spec.timeout_sec)  
+    client = AsyncAnthropic(api_key=spec.api_key, timeout=effective_timeout, max_retries=0)  
+    system_prompt = "\n\n".join(m.content for m in request.messages if m.role == "system")  
+    msgs = [{"role": m.role, "content": m.content} for m in request.messages if m.role in ("user", "assistant")]  
+    try:  
+        resp = await client.messages.create(  
+            model=model,  
+            system=system_prompt,  
+            messages=msgs,  # type: ignore[arg-type]  
+            max_tokens=min(request.max_tokens, spec.max_tokens),  
+            temperature=request.temperature,  
+        )  
+    finally:  
+        await client.close()  
+
+    text = "".join(block.text for block in resp.content if getattr(block, "type", "") == "text").strip()  
+    if not text:  
+        raise ValueError(f"Empty text returned by {spec.name}/{model}")  
+    t_in = int(getattr(resp.usage, "input_tokens", 0) or 0)  
+    t_out = int(getattr(resp.usage, "output_tokens", 0) or 0)  
+    returned_model = str(getattr(resp, "model", None) or model)  
+    return AIResponse(  
+        text=text, provider=spec.name, model=returned_model,  
+        tokens_in=t_in, tokens_out=t_out, cost_usd=_estimate_cost(spec, t_in, t_out),  
+        metadata={"requested_model": model, "returned_model": returned_model},  
+    )
+
+=== app\ai\router.py ===
+from future import annotations
+
+import logging
+import time
+from types import SimpleNamespace
+from typing import Mapping
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.adapters import AnthropicAdapter, BaseAIAdapter, GeminiAdapter, OpenAICompatibleAdapter
+from app.ai.types import AIRequest, AIResponse, ProviderSpec
+from app.config.settings import Settings
+from app.core.exceptions import NixoError
+from app.database.models.core import AIProviderConfig
+from app.security.crypto import SecretVault
+
+logger = logging.getLogger(name)
+
+KNOWN_PROVIDERS = ("bansos", "openrouter", "deepseek", "gemini", "groq", "ollama", "openai")
+_PROVIDER_ALIASES = {
+"open-ai": "openai", "open_ai": "openai",
+"open-router": "openrouter", "open_router": "openrouter",
+"deep-seek": "deepseek", "deep_seek": "deepseek",
+"google": "gemini", "local": "ollama",
+}
+
+def normalize_provider_name(name: str) -> str:
+cleaned = (name or "").strip().lower()
+return _PROVIDER_ALIASES.get(cleaned, cleaned)
+
+class AIProviderUnavailableError(NixoError):
+"""Raised when all configured AI providers fail."""
+
+class ProviderRouter:
+def init(
+self,
+settings: Settings,
+adapters: Mapping[str, BaseAIAdapter] | None = None,
+) -> None:
+self.settings = settings
+self.adapters: dict[str, BaseAIAdapter] = dict(
+adapters
+or {
+"openai_compat": OpenAICompatibleAdapter(),
+"gemini": GeminiAdapter(),
+"anthropic": AnthropicAdapter(),
+}
+)
+
+def _decrypt_key(self, encrypted: str | None) -> str:  
+    if not encrypted:  
+        return ""  
+    raw_key = self.settings.encryption_key.get_secret_value()  
+    if not raw_key:  
+        return ""  
+    try:  
+        return SecretVault(raw_key).decrypt(encrypted)  
+    except Exception:  
+        logger.warning("Failed to decrypt DB provider API key; ignoring stale DB credential.")  
+        return ""  
+
+def env_fallback_specs(self) -> list[ProviderSpec]:  
+    order = [self.settings.ai_primary_provider, *self.settings.ai_fallback_providers]  
+    if self.settings.bansos_base_url.strip() or self.settings.bansos_api_key.get_secret_value().strip():  
+        order.append("bansos")  
+    if self.settings.openai_compat_base_url.strip() and self.settings.openai_compat_model.strip():  
+        order.append("openai_compat")  
+
+    seen: set[str] = set()  
+    specs: list[ProviderSpec] = []  
+    idx = 10  
+
+    def _add(name: str) -> None:  
+        nonlocal idx  
+        if not name or name in seen:  
+            return  
+        seen.add(name)  
+        idx += 10  
+
+        if name == "bansos" and (  
+            self.settings.bansos_base_url.strip()  
+            or self.settings.bansos_api_key.get_secret_value().strip()  
+        ):  
+            specs.append(ProviderSpec(  
+                name="bansos",  
+                provider_type="openai_compat",  
+                api_key=self.settings.bansos_api_key.get_secret_value().strip() or "bansos",  
+                base_url=self.settings.bansos_base_url.strip() or "http://127.0.0.1:17070/v1",  
+                primary_model=self.settings.bansos_model.strip() or "default",  
+                backup_model=self.settings.bansos_fallback_model.strip() or None,  
+                priority=idx,  
+                timeout_sec=max(5, self.settings.bansos_timeout_sec),  
+                max_retries=max(1, self.settings.ai_max_retries),  
+            ))  
+        elif name == "openai_compat" and (  
+            self.settings.openai_compat_base_url.strip()  
+            and self.settings.openai_compat_model.strip()  
+        ):  
+            specs.append(ProviderSpec(  
+                name=self.settings.openai_compat_name.strip() or "openai_compat",  
+                provider_type="openai_compat",  
+                api_key=self.settings.openai_compat_api_key.get_secret_value().strip() or "nokey",  
+                base_url=self.settings.openai_compat_base_url.strip(),  
+                primary_model=self.settings.openai_compat_model.strip(),  
+                backup_model=self.settings.openai_compat_fallback_model.strip() or None,  
+                priority=idx,  
+                timeout_sec=max(5, self.settings.openai_compat_timeout_sec),  
+                max_retries=max(1, self.settings.ai_max_retries),  
+            ))  
+        elif name == "openai" and self.settings.openai_api_key.get_secret_value().strip():  
+            specs.append(ProviderSpec(  
+                name="openai", provider_type="openai_compat",  
+                api_key=self.settings.openai_api_key.get_secret_value().strip(),  
+                base_url=self.settings.openai_base_url,  
+                primary_model="gpt-4o-mini", backup_model="gpt-4.1-mini", priority=idx,  
+                timeout_sec=self.settings.ai_request_timeout_sec,  
+                max_retries=max(1, self.settings.ai_max_retries),  
+            ))  
+        elif name == "deepseek" and self.settings.deepseek_api_key.get_secret_value().strip():  
+            specs.append(ProviderSpec(  
+                name="deepseek", provider_type="openai_compat",  
+                api_key=self.settings.deepseek_api_key.get_secret_value().strip(),  
+                base_url="https://api.deepseek.com/v1", primary_model="deepseek-chat", priority=idx,  
+                timeout_sec=self.settings.ai_request_timeout_sec,  
+                max_retries=max(1, self.settings.ai_max_retries),  
+            ))  
+        elif name == "groq" and self.settings.groq_api_key.get_secret_value().strip():  
+            specs.append(ProviderSpec(  
+                name="groq", provider_type="openai_compat",  
+                api_key=self.settings.groq_api_key.get_secret_value().strip(),  
+                base_url="https://api.groq.com/openai/v1", primary_model="llama-3.3-70b-versatile", priority=idx,  
+                timeout_sec=self.settings.ai_request_timeout_sec,  
+                max_retries=max(1, self.settings.ai_max_retries),  
+            ))  
+        elif name == "openrouter" and self.settings.openrouter_api_key.get_secret_value().strip():  
+            specs.append(ProviderSpec(  
+                name="openrouter", provider_type="openai_compat",  
+                api_key=self.settings.openrouter_api_key.get_secret_value().strip(),  
+                base_url="https://openrouter.ai/api/v1", primary_model="openai/gpt-4o-mini", priority=idx,  
+                timeout_sec=self.settings.ai_request_timeout_sec,  
+                max_retries=max(1, self.settings.ai_max_retries),  
+            ))  
+        elif name == "gemini" and self.settings.gemini_api_key.get_secret_value().strip():  
+            specs.append(ProviderSpec(  
+                name="gemini", provider_type="gemini",  
+                api_key=self.settings.gemini_api_key.get_secret_value().strip(),  
+                primary_model="gemini-2.5-flash", priority=idx,  
+                timeout_sec=self.settings.ai_request_timeout_sec,  
+                max_retries=max(1, self.settings.ai_max_retries),  
+            ))  
+        elif name == "ollama":  
+            specs.append(ProviderSpec(  
+                name="ollama", provider_type="openai_compat",  
+                api_key="ollama", base_url=self.settings.ollama_base_url,  
+                primary_model="llama3.2", priority=idx,  
+                timeout_sec=self.settings.ai_request_timeout_sec,  
+                max_retries=max(1, self.settings.ai_max_retries),  
+            ))  
+
+    for provider_name in order:  
+        _add(provider_name.lower())  
+    return specs  
+
+async def load_specs(self, session: AsyncSession) -> list[ProviderSpec]:  
+    stmt = (  
+        select(AIProviderConfig)  
+        .where(AIProviderConfig.is_enabled.is_(True))  
+        .order_by(AIProviderConfig.priority.asc(), AIProviderConfig.id.asc())  
+    )  
+    rows = list((await session.execute(stmt)).scalars().all())  
+
+    valid_db_specs: list[ProviderSpec] = []  
+    db_names: set[str] = set()  
+
+    for r in rows:  
+        model = (r.primary_model or "").strip()  
+        if not model:  
+            continue  
+        api_key = self._decrypt_key(r.encrypted_api_key).strip()  
+        base_url = (r.base_url or "").strip() or None  
+        pname = r.provider_name.strip().lower()  
+        is_local_no_key = pname in ("ollama", "bansos") or (  
+            bool(base_url) and ("127.0.0.1" in base_url or "localhost" in base_url)  
+        )  
+        # Empty/unconfigured DB records must NEVER block valid .env providers  
+        if not api_key and not is_local_no_key:  
+            continue  
+        if pname == "bansos" and not api_key:  
+            api_key = self.settings.bansos_api_key.get_secret_value().strip() or "bansos"  
+        if pname == "bansos" and not base_url:  
+            base_url = self.settings.bansos_base_url.strip() or "http://127.0.0.1:17070/v1"  
+
+        db_names.add(pname)  
+        valid_db_specs.append(ProviderSpec(  
+            name=r.provider_name,  
+            provider_type=r.provider_type,  
+            api_key=api_key,  
+            base_url=base_url,  
+            primary_model=model,  
+            backup_model=(r.backup_model or "").strip() or None,  
+            priority=r.priority,  
+            timeout_sec=r.timeout_sec,  
+            max_tokens=r.max_tokens,  
+            max_cost_usd=r.max_cost_usd,  
+            max_retries=r.max_retries,  
+            input_cost_per_1m=r.input_cost_per_1m,  
+            output_cost_per_1m=r.output_cost_per_1m,  
+        ))  
+
+    env_specs = [s for s in self.env_fallback_specs() if s.name.lower() not in db_names]  
+    return valid_db_specs + env_specs  
+
+def specs_from_settings(self) -> list[ProviderSpec]:  
+    """Compatibility alias used by admin operations for environment-backed providers."""  
+    return self.env_fallback_specs()  
+
+async def describe_providers(self, session: AsyncSession) -> list[SimpleNamespace]:  
+    """Return a safe, credential-free status snapshot for admin reporting."""  
+    stmt = select(AIProviderConfig).order_by(  
+        AIProviderConfig.priority.asc(), AIProviderConfig.id.asc()  
+    )  
+    rows = list((await session.execute(stmt)).scalars().all())  
+    db_names: set[str] = set()  
+    result: list[SimpleNamespace] = []  
+    for row in rows:  
+        name = normalize_provider_name(row.provider_name)  
+        db_names.add(name)  
+        has_key = bool(self._decrypt_key(row.encrypted_api_key).strip())  
+        local = name in {"bansos", "ollama"} or bool(  
+            row.base_url and ("127.0.0.1" in row.base_url or "localhost" in row.base_url)  
+        )  
+        configured = bool((row.primary_model or "").strip()) and (has_key or local or bool(row.base_url))  
+        result.append(SimpleNamespace(  
+            name=row.provider_name, provider_type=row.provider_type,  
+            status=("disabled" if not row.is_enabled else "configured" if configured else "unconfigured"),  
+            priority=row.priority, primary_model=row.primary_model, backup_model=row.backup_model,  
+            source="database", enabled=bool(row.is_enabled), configured=configured,  
+            last_latency_ms=None, last_model=None, last_success_at=None, last_error=None, last_error_kind=None,  
+        ))  
+    for spec in self.env_fallback_specs():  
+        if normalize_provider_name(spec.name) in db_names:  
+            continue  
+        result.append(SimpleNamespace(  
+            name=spec.name, provider_type=spec.provider_type, status="configured",  
+            priority=spec.priority, primary_model=spec.primary_model, backup_model=spec.backup_model,  
+            source=".env", enabled=True, configured=True, last_latency_ms=None,  
+            last_model=None, last_success_at=None, last_error=None, last_error_kind=None,  
+        ))  
+    return sorted(result, key=lambda item: (item.priority, item.name.lower()))  
+
+
+async def complete(  
+    self,  
+    request: AIRequest,  
+    *,  
+    specs: list[ProviderSpec] | None = None,  
+    session: AsyncSession | None = None,  
+) -> AIResponse:  
+    """Compatibility entry point used by AIAssistantService.  
+
+    Resolve database-backed providers when a session is supplied; otherwise  
+    use environment settings. The actual execution/fallback path stays in  
+    generate() so both entry points share identical retry behavior.  
+    """  
+    resolved_specs = specs  
+    if resolved_specs is None:  
+        resolved_specs = await self.load_specs(session) if session is not None else self.env_fallback_specs()  
+    return await self.generate(session, request, override_specs=resolved_specs)  
+
+
+async def generate(  
+    self,  
+    session: AsyncSession | None,  
+    request: AIRequest,  
+    *,  
+    override_specs: list[ProviderSpec] | None = None,  
+) -> AIResponse:  
+    specs = override_specs if override_specs is not None else (  
+        await self.load_specs(session) if session is not None else self.env_fallback_specs()  
+    )  
+    if not specs:  
+        raise AIProviderUnavailableError("No AI providers are configured or enabled.")  
+
+    attempts: list[str] = []  
+    last_error_kind = "unknown"  
+    for spec_idx, spec in enumerate(specs):  
+        adapter = self.adapters.get(spec.provider_type)  
+        if adapter is None:  
+            continue  
+        models_to_try = [spec.primary_model] + ([spec.backup_model] if spec.backup_model else [])  
+        auth_failed = False  
+        for model_idx, model in enumerate(models_to_try):  
+            retry_limit = max(1, spec.max_retries)  
+            retry = 0  
+            while retry < retry_limit:  
+                label = f"{spec.name}:{model}#try{retry + 1}"  
+                attempts.append(label)  
+                try:  
+                    effective_timeout = (  
+                        min(request.timeout_sec, spec.timeout_sec)  
+                        if request.timeout_sec is not None  
+                        else spec.timeout_sec  
+                    )  
+                    req_copy = AIRequest(  
+                        messages=request.messages,  
+                        max_tokens=min(request.max_tokens, spec.max_tokens),  
+                        temperature=request.temperature,  
+                        timeout_sec=effective_timeout,  
+                        max_cost_usd=min(request.max_cost_usd, spec.max_cost_usd),  
+                        purpose=request.purpose,  
+                        user_id=request.user_id,  
+                    )  
+                    started = time.perf_counter()  
+                    resp = await adapter.generate(spec, req_copy, model=model)  
+                    resp.latency_ms = max(0, round((time.perf_counter() - started) * 1000))  
+                    resp.fallback_used = spec_idx > 0 or model_idx > 0  
+                    resp.attempts = list(attempts)  
+                    resp.metadata = {  
+                        **(resp.metadata or {}),  
+                        "requested_model": model,  
+                        "returned_model": resp.model,  
+                    }  
+                    return resp  
+                except Exception as exc:  
+                    status_code = getattr(exc, "status_code", None)  
+                    response = getattr(exc, "response", None)  
+                    if status_code is None and response is not None:  
+                        status_code = getattr(response, "status_code", None)  
+
+                    if status_code in (401, 403):  
+                        last_error_kind = "authentication"  
+                        logger.warning(  
+                            "AI attempt %s rejected credentials (HTTP %s); skipping provider models.",  
+                            label, status_code,  
+                        )  
+                        auth_failed = True  
+                        break  
+                    if status_code in (400, 404, 422):  
+                        last_error_kind = "model_or_request"  
+                        logger.warning(  
+                            "AI attempt %s rejected (HTTP %s); skipping retries for this model.",  
+                            label, status_code,  
+                        )  
+                        # Do not retry client/model errors; try the configured backup model.  
+                        break  
+
+                    last_error_kind = "provider"  
+                    logger.warning("AI attempt %s failed: %s", label, type(exc).__name__)  
+                    retry += 1  
+                    if retry < retry_limit:  
+                        continue  
+                    break  
+            if auth_failed:  
+                break  
+
+    raise AIProviderUnavailableError(  
+        f"All AI providers failed after {attempts} (last_error_kind={last_error_kind})."  
+    )
+
+=== app\config\settings.py ===
+from future import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+class Settings(BaseSettings):
+model_config = SettingsConfigDict(
+env_file=".env",
+env_file_encoding="utf-8",
+extra="ignore",
+case_sensitive=False,
+)
+
+app_name: str = "NIXO TELE ASSIST"  
+app_env: Literal["development", "staging", "production"] = "development"  
+log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"  
+
+nixo_base_dir: Path = Path(r"D:\AI\Nixo-Tele-Assist")  
+nixo_data_dir: Path = Path(r"D:\AI\Nixo-Tele-Assist\data")  
+nixo_log_dir: Path = Path(r"D:\AI\Nixo-Tele-Assist\logs")  
+
+database_url: str = (  
+    r"sqlite+aiosqlite:///D:/AI/Nixo-Tele-Assist/data/database/nixo_tele_assist.db"  
+)  
+sql_echo: bool = False  
+
+encryption_key: SecretStr = SecretStr("")  
+
+bot_token: SecretStr = SecretStr("")  
+owner_telegram_id: int = 0  
+tg_api_id: int = 0  
+tg_api_hash: SecretStr = SecretStr("")  
+
+ai_primary_provider: str = "openai"  
+ai_fallback_providers: list[str] = Field(  
+    default_factory=lambda: ["deepseek", "openrouter", "gemini"]  
+)  
+ai_request_timeout_sec: int = 45  
+ai_max_retries: int = 2  
+
+openai_api_key: SecretStr = SecretStr("")  
+openai_base_url: str = "https://api.openai.com/v1"  
+deepseek_api_key: SecretStr = SecretStr("")  
+gemini_api_key: SecretStr = SecretStr("")  
+groq_api_key: SecretStr = SecretStr("")  
+openrouter_api_key: SecretStr = SecretStr("")  
+ollama_base_url: str = "http://127.0.0.1:11434/v1"  
+
+# Bansos OpenAI-compatible provider  
+bansos_api_key: SecretStr = SecretStr("")  
+bansos_base_url: str = ""  
+bansos_model: str = "default"  
+bansos_fallback_model: str = "kilo-auto/free"  
+bansos_timeout_sec: int = 60  
+
+# Generic OpenAI-compatible provider  
+openai_compat_name: str = "openai_compat"  
+openai_compat_api_key: SecretStr = SecretStr("")  
+openai_compat_base_url: str = ""  
+openai_compat_model: str = ""  
+openai_compat_fallback_model: str = ""  
+openai_compat_timeout_sec: int = 60  
+
+giphy_api_key: SecretStr = SecretStr("")  
+unsplash_access_key: SecretStr = SecretStr("")  
+inline_cache_ttl_sec: int = 300  
+
+stars_payments_enabled: bool = True  
+crypto_payments_enabled: bool = False  
+
+max_auto_media_download_mb: int = 20  
+archive_retention_days: int = 365  
+log_retention_days: int = 30  
+
+@field_validator("ai_fallback_providers", mode="before")  
+@classmethod  
+def _parse_csv_providers(cls, value: str | list[str]) -> list[str]:  
+    if isinstance(value, str):  
+        return [item.strip() for item in value.split(",") if item.strip()]  
+    return value  
+
+@property  
+def is_sqlite(self) -> bool:  
+    return self.database_url.startswith("sqlite")
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+return Settings()
+MODELS: {"object":"list","data":[{"id":"gemma4:31b","object":"model","created":0,"owned_by":"llm7","source":"llm7","n
+ame":"gemma4:31b","context_window":256000,"context_length":256000,"max_tokens":16384,"maxTokens":16384,"reasoning":fa
+lse,"input":["text","image"],"supports_tools":true},{"id":"gpt-oss:20b","object":"model","created":0,"owned_by":"llm7
+","source":"llm7","name":"gpt-oss:20b","context_window":128000,"context_length":128000,"max_tokens":16384,"maxTokens"
+:16384,"reasoning":false,"input":["text"],"supports_tools":true},{"id":"mistral-Nemo-Instruct-2407","object":"model",
+"created":0,"owned_by":"llm7","source":"llm7","name":"Mistral Nemo Instruct","context_window":128000,"context_length"
+:128000,"max_tokens":16384,"maxTokens":16384,"reasoning":false,"input":["text"],"supports_tools":false},{"id":"defaul
+t","object":"model","created":0,"owned_by":"llm7","source":"llm7","name":"LLM7 Default","context_window":128000,"cont
+ext_length":128000,"max_tokens":8192,"maxTokens":8192,"reasoning":false,"input":["text"],"supports_tools":true},{"id"
+:"fast","object":"model","created":0,"owned_by":"llm7","source":"llm7","name":"LLM7 Fast","context_window":128000,"co
+ntext_length":128000,"max_tokens":8192,"maxTokens":8192,"reasoning":false,"input":["text"],"supports_tools":true},{"i
+d":"nemotron-3.5-super-vl-free","object":"model","created":0,"owned_by":"zen","source":"zen","name":"Nemotron 3.5 Sup
+er VL Free","context_window":1048576,"context_length":1048576,"max_tokens":131072,"maxTokens":131072,"reasoning":true
+,"input":["text","image"],"supports_tools":true},{"id":"iceman-free","object":"model","created":0,"owned_by":"zen","s
+ource":"zen","name":"Iceman Free","context_window":262144,"context_length":262144,"max_tokens":131072,"maxTokens":131
+072,"reasoning":true,"input":["text"],"supports_tools":true},{"id":"nemotron-3.5-lightning-free","object":"model","cr
+eated":0,"owned_by":"zen","source":"zen","name":"Nemotron 3.5 Lightning Free","context_window":262144,"context_length
+":262144,"max_tokens":262144,"maxTokens":262144,"reasoning":true,"input":["text"],"supports_tools":true},{"id":"deeps
+eek-v4.1-flash-free","object":"model","created":0,"owned_by":"zen","source":"zen","name":"DeepSeek V4.1 Flash 1214 Fr
+ee","context_window":200000,"context_length":200000,"max_tokens":32000,"maxTokens":32000,"reasoning":true,"input":["t
+ext","image"],"supports_tools":true},{"id":"flint-v1.1-free","object":"model","created":0,"owned_by":"zen","source":"
+zen","name":"Flint 1.1 Free","context_window":262144,"context_length":262144,"max_tokens":262144,"maxTokens":262144,"
+reasoning":true,"input":["text"],"supports_tools":true},{"id":"hy4-flash-free","object":"model","created":0,"owned_by
+":"zen","source":"zen","name":"Hy4 flash Free","context_window":1048576,"context_length":1048576,"max_tokens":65536,"
+maxTokens":65536,"reasoning":true,"input":["text","image"],"supports_tools":true},{"id":"mimo-v2.6-flash-free","objec
+t":"model","created":0,"owned_by":"zen","source":"zen","name":"MiMo-V2.6-Flash Free","context_window":200000,"context
+_length":200000,"max_tokens":32000,"maxTokens":32000,"reasoning":true,"input":["text","image"],"supports_tools":true}
+,{"id":"big-pickle","object":"model","created":0,"owned_by":"zen","source":"zen","name":"Big Pickle","context_window"
+:200000,"context_length":200000,"max_tokens":32000,"maxTokens":32000,"reasoning":true,"input":["text"],"supports_tool
+s":true},{"id":"subq-savant-1.4-free","object":"model","created":0,"owned_by":"zen","source":"zen","name":"SubQ Savan
+t 1.4 Free","context_window":4194304,"context_length":4194304,"max_tokens":4194304,"maxTokens":4194304,"reasoning":tr
+ue,"input":["text","image"],"supports_tools":true},{"id":"muse-ember-1.1-free","object":"model","created":0,"owned_by
+":"zen","source":"zen","name":"Muse Ember 1.1 Free","context_window":1048576,"context_length":1048576,"max_tokens":27
+0000,"maxTokens":270000,"reasoning":true,"input":["text","image"],"supports_tools":true},{"id":"kilo-auto/free","obje
+ct":"model","created":0,"owned_by":"kilo","source":"kilo","name":"Kilo Auto Free","context_window":256000,"context_le
+ngth":256000,"max_tokens":10000,"maxTokens":10000,"reasoning":true,"input":["text"],"supports_tools":true},{"id":"pri
+me-intellect/intellect-4:free","object":"model","created":0,"owned_by":"kilo","source":"kilo","name":"Prime Intellect
+: INTELLECT-4 (free)","context_window":1048576,"context_length":1048576,"max_tokens":10000,"maxTokens":10000,"reasoni
+ng":true,"input":["text"],"supports_tools":true},{"id":"scaledown/toolcall-fast:free","object":"model","created":0,"o
+wned_by":"kilo","source":"kilo","name":"ScaleDown: Toolcall Fast (free)","context_window":100000,"context_length":100
+000,"max_tokens":10000,"maxTokens":10000,"reasoning":false,"input":["text"],"supports_tools":true},{"id":"~recursive/
+flint-latest:free","object":"model","created":0,"owned_by":"kilo","source":"kilo","name":"Recursive: Flint Latest (fr
+ee)","context_window":262144,"context_length":262144,"max_tokens":10000,"maxTokens":10000,"reasoning":true,"input":["
+text"],"supports_tools":true},{"id":"recursive/flint-v1.1:free","object":"model","created":0,"owned_by":"kilo","sourc
+e":"kilo","name":"Recursive: Flint 1.1 (free)","context_window":262144,"context_length":262144,"max_tokens":10000,"ma
+xTokens":10000,"reasoning":true,"input":["text"],"supports_tools":true},{"id":"scaledown/toolcall:free","object":"mod
+el","created":0,"owned_by":"kilo","source":"kilo","name":"ScaleDown: Toolcall (free)","context_window":1000000,"conte
+xt_length":1000000,"max_tokens":10000,"maxTokens":10000,"reasoning":false,"input":["text"],"supports_tools":true},{"i
+d":"liquid/lfm-3-1.7b:free","object":"model","created":0,"owned_by":"kilo","source":"kilo","name":"LiquidAI: LFM3-1.7
+B (free)","context_window":262144,"context_length":262144,"max_tokens":10000,"maxTokens":10000,"reasoning":true,"inpu
+t":["text"],"supports_tools":true},{"id":"nvidia/nemotron-3.5-super-vl:free","object":"model","created":0,"owned_by":
+"kilo","source":"kilo","name":"NVIDIA: Nemotron 3.5 Super VL (free)","context_window":1000000,"context_length":100000
+0,"max_tokens":10000,"maxTokens":10000,"reasoning":true,"input":["text","image"],"supports_tools":true},{"id":"nvidia
+/nemotron-3.5-lightning:free","object":"model","created":0,"owned_by":"kilo","source":"kilo","name":"Nemotron 3.5 Lig
+htning Free","context_window":1000000,"context_length":1000000,"max_tokens":65536,"maxTokens":65536,"reasoning":true,
+"input":["text"],"supports_tools":true},{"id":"nvidia/nemotron-3-ultra-550b-a55b:free","object":"model","created":0,"
+owned_by":"kilo","source":"kilo","name":"Nemotron 3 Ultra Free","context_window":1000000,"context_length":1000000,"ma
+x_tokens":65536,"maxTokens":65536,"reasoning":true,"input":["text"],"supports_tools":true},{"id":"nvidia/nemotron-3-n
+ano-omni-30b-a3b-reasoning:free","object":"model","created":0,"owned_by":"kilo","source":"kilo","name":"Nemotron 3 Na
+no Omni Free","context_window":256000,"context_length":256000,"max_tokens":65536,"maxTokens":65536,"reasoning":true,"
+input":["text","image"],"supports_tools":true},{"id":"openrouter/free","object":"model","created":0,"owned_by":"kilo"
+,"source":"kilo","name":"OpenRouter Free","context_window":200000,"context_length":200000,"max_tokens":65536,"maxToke
+ns":65536,"reasoning":true,"input":["text","image"],"supports_tools":true},{"id":"ovh/gpt-oss-120b","object":"model",
+"created":0,"owned_by":"ovh","source":"ovh","name":"GPT-OSS 120B (OVH)","context_window":131072,"context_length":1310
+72,"max_tokens":32768,"maxTokens":32768,"reasoning":true,"input":["text"],"supports_tools":true},{"id":"ovh/gpt-oss-2
+0b","object":"model","created":0,"owned_by":"ovh","source":"ovh","name":"GPT-OSS 20B (OVH)","context_window":131072,"
+context_length":131072,"max_tokens":32768,"maxTokens":32768,"reasoning":true,"input":["text"],"supports_tools":true},
+{"id":"ovh/Qwen3.5-397B-A17B","object":"model","created":0,"owned_by":"ovh","source":"ovh","name":"Qwen3.5 397B A17B
+(OVH)","context_window":262144,"context_length":262144,"max_tokens":65536,"maxTokens":65536,"reasoning":true,"input":
+["text","image"],"supports_tools":true},{"id":"ovh/Qwen3.8-27B","object":"model","created":0,"owned_by":"ovh","source
+":"ovh","name":"Qwen3.8 27B (OVH)","context_window":262144,"context_length":262144,"max_tokens":32768,"maxTokens":327
+68,"reasoning":true,"input":["text","image"],"supports_tools":true},{"id":"ovh/Qwen3.6-27B","object":"model","created
+":0,"owned_by":"ovh","source":"ovh","name":"Qwen3.6 27B (OVH)","context_window":262144,"context_length":262144,"max_t
+okens":65536,"maxTokens":65536,"reasoning":true,"input":["text","image"],"supports_tools":true},{"id":"ovh/Qwen3.5-9B
+","object":"model","created":0,"owned_by":"ovh","source":"ovh","name":"Qwen3.5 9B (OVH)","context_window":262144,"con
+text_length":262144,"max_tokens":65536,"maxTokens":65536,"reasoning":true,"input":["text","image"],"supports_tools":t
+rue},{"id":"ovh/Mistral-Small-3.2-24B-Instruct-2506","object":"model","created":0,"owned_by":"ovh","source":"ovh","na
+me":"Mistral Small 3.2 24B (OVH)","context_window":131072,"context_length":131072,"max_tokens":16384,"maxTokens":1638
+4,"reasoning":false,"input":["text","image"],"supports_tools":true},{"id":"ovh/Meta-Llama-3_3-70B-Instruct","object":
+"model","created":0,"owned_by":"ovh","source":"ovh","name":"Llama 3.3 70B (OVH)","context_window":131072,"context_len
+gth":131072,"max_tokens":16384,"maxTokens":16384,"reasoning":false,"input":["text"],"supports_tools":true},{"id":"ovh
+/Qwen2.5-VL-72B-Instruct","object":"model","created":0,"owned_by":"ovh","source":"ovh","name":"Qwen2.5 VL 72B (OVH)",
+"context_window":32768,"context_length":32768,"max_tokens":32768,"maxTokens":32768,"reasoning":false,"input":["text",
+"image"],"supports_tools":true}]}
+DEFAULT: 400 {"error":{"message":"The toolcall model requires a non-empty 'tools' array; it can only respond with a t
+ool choice","type":"upstream_error","status":400}}
+pytest : D:\AI\Nixo-Tele-Assist.venv\Lib\site-packages\pytest_asyncio\plugin.py:306: PytestDeprecationWarning: The
+configuration option "asyncio_default_fixture_loop_scope" is unset.
+At line:9 char:1
+
+pytest -v tests\phase14 tests\phase15 tests\phase4
+
++ CategoryInfo          : NotSpecified: (D:\AI\Nixo-Tele...cope" is unset.:String) [], RemoteException  
+  + FullyQualifiedErrorId : NativeCommandError
+
+
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio
+will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explic
+itly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "modul
+e", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- D:\AI\Nixo-Tele-Assist.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: D:\AI\Nixo-Tele-Assist
+configfile: pyproject.toml
+plugins: aiogram-3.34.0, anyio-4.16.0, asyncio-1.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=functi
+on
+collecting ... collected 11 items / 1 error
+
+=================================== ERRORS ====================================
+_______ ERROR collecting tests/phase15/test_ai_provider_architecture.py _______
+ImportError while importing test module 'D:\AI\Nixo-Tele-Assist\tests\phase15\test_ai_provider_architecture.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+C:\Users\Behnam\AppData\Local\Programs\Python\Python312\Lib\importlib_init_.py:90: in import_module
+return _bootstrap._gcd_import(name[level:], package, level)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\phase15\test_ai_provider_architecture.py:13: in <module>
+from app.ai.adapters import OpenAICompatAdapter, ProviderError
+E   ImportError: cannot import name 'OpenAICompatAdapter' from 'app.ai.adapters' (D:\AI\Nixo-Tele-Assist\app\ai\adapt
+ers.py)
+=========================== short test summary info ===========================
+ERROR tests/phase15/test_ai_provider_architecture.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+============================== 1 error in 1.90s ===============================

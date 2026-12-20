@@ -1,0 +1,6 @@
+{
+  "name": "NIXO Tele Assist",
+  "description": "Hardening sprint workspace, Bansos model diagnostics, contract patch workbench, and Telegram API blueprint for NIXO Tele Assist.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

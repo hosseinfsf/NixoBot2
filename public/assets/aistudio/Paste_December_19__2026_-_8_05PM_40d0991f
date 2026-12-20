@@ -1,0 +1,1312 @@
+PROJECT: NIXO TELE ASSIST
+
+Build a Commercial, Multi-User AI Telegram Assistant
+
+You are a senior software architect, Python developer, AI engineer,
+Telegram MTProto specialist, product designer, and security engineer.
+
+Your mission is to build a new, independent, production-ready
+commercial Telegram AI assistant named:
+
+NIXO TELE ASSIST
+
+Tagline:
+Your AI. Your Telegram. Your Assistant.
+
+IMPORTANT:
+This is a new standalone product.
+Do not merge it into the existing Nixo MT5 trading application.
+
+The new project must be independently installable, maintainable,
+configurable, and eventually deployable on a VPS.
+
+1. PRIMARY OBJECTIVE
+
+Build an intelligent Telegram assistant that combines:
+
+1. AI chatbot
+2. Telegram group and channel intelligence
+3. Telegram message archiving
+4. AI-powered search and summarization
+5. Inline Telegram assistant (@nixotele_ai) and Guest Mode
+6. Media search assistant
+7. Group management tools
+8. Automated daily and weekly reports
+9. Multi-user subscription and payment system
+10. Task automation and external integrations
+11. Personal long-term memory
+12. Personalized Daily Briefing
+13. Tasks and reminders
+14. Content Factory (turn chats into ready-to-publish content)
+15. Two-way referral system
+16. Onboarding that personalizes the experience
+17. Personal CRM (later phase)
+
+The product must support Persian and English.
+
+The interface should be simple and intuitive.
+
+The application should initially run on Windows.
+Its data and project files should be stored on drive D:.
+
+Target installation directory:
+
+D:\AI\Nixo-Tele-Assist
+
+Design the architecture so it can later run on a Linux VPS.
+
+Product value principles
+
+What makes users stay and pay:
+
+• The bot knows the user (personal memory, onboarding profile).
+• The bot comes to the user (daily briefing, reminders).
+• The bot produces finished work (content, documents, tables).
+• The bot grows by itself (two-way referral).
+
+Prioritize these over a long list of shallow features.
+
+2. FIRST TASK: RESEARCH EXISTING PROJECTS
+
+DO NOT immediately start coding.
+
+First research existing open-source projects that can accelerate
+development.
+
+Investigate projects such as:
+
+Project
+Focus
+Relevance
+belaytzev/Telebrief
+AI digests from channels (Telethon + Bot)
+Very High
+Amin-Moniry/TeleBrief
+Persian/English news digests
+High (Persian support)
+igoropaniuk/teledigest
+LLM digest framework + SQLite FTS
+High
+fr0der1c/tgtldr
+Group summarizer + web UI
+Medium-High
+Magerko/TelegramHelper
+Userbot + control bot + memory
+High (architecture)
+Deniom3/TgBrain
+Knowledge base + RAG + summarization
+High
+DeepPythonist/TeleAgent
+AI userbot with context
+Medium
+Manolo Bot
+Telegram AI bot
+Candidate
+TelegramAgent
+Telegram AI agent
+Candidate
+Telegram Digest Bot
+Digest bot
+Candidate
+aiogram / python-telegram-bot
+Bot frameworks
+Base layer
+Telegram Stars helper libraries
+Stars payment examples
+Payments
+
+Also look at commercial and open products with strong retention features
+(for example Mira, iva-agent, UnlimAI, X Agent, SYNTX, Lindy) to learn
+how they implement memory, briefings, tasks, referrals, and rich output.
+Treat them as inspiration only. Never copy proprietary behavior or code.
+
+These names are research candidates, not mandatory dependencies.
+Verify that each repository exists and is actively maintained.
+Some names may be wrong, renamed, or abandoned. Report this honestly.
+
+For each project investigate:
+
+• GitHub repository
+• License
+• Last update
+• Python compatibility
+• Windows compatibility
+• Installation requirements
+• Telegram Bot API support
+• Telethon or MTProto support
+• AI provider support
+• Database architecture
+• Scheduling functionality
+• Multi-user support
+• Subscription functionality
+• Memory / briefing / referral functionality
+• Security limitations
+• Known issues
+
+Also search for additional suitable open-source components,
+especially Stars payment helpers, memory libraries, and modular
+AI provider layers.
+
+Create a comparison report.
+
+Reuse stable and properly licensed components where appropriate.
+
+Never copy code without checking its license.
+
+Do not build features from scratch when a reliable,
+maintained implementation already exists.
+
+3. TECHNICAL ARCHITECTURE
+
+Preferred technology:
+
+• Python 3.12+
+• Bot framework: aiogram 3.x (preferred) or python-telegram-bot
+• Telethon MTProto
+• SQLite initially
+• PostgreSQL-compatible architecture for future scaling
+• SQLAlchemy 2.0
+• APScheduler
+• FastAPI for optional administration API
+• Asyncio
+• Modular AI provider architecture
+
+Avoid requiring React, Node.js, Flutter, or Dart
+for the core application.
+
+The system must be modular.
+
+Suggested modules:
+
+app/
+    core/
+    telegram/          # Bot API + Telethon (strictly separated)
+    ai/                # Provider adapters
+    memory/            # Personal and group long-term memory
+    onboarding/        # First-start questionnaire and profiles
+    briefing/          # Daily briefing engine
+    media/
+    archive/
+    search/
+    reports/
+    scheduler/
+    users/
+    subscriptions/
+    payments/          # Stars + optional crypto
+    referrals/
+    groups/
+    tasks/             # Tasks and reminders
+    content/           # Content Factory
+    crm/               # Personal CRM (later)
+    integrations/
+    rich_output/       # Tables, files, buttons
+    database/
+    admin/
+    security/
+    config/
+
+tests/
+docs/
+scripts/
+
+4. TELEGRAM INTEGRATION
+
+Use two separate Telegram components.
+They must be completely separated in code.
+
+A. Telegram Bot API
+
+Responsible for:
+
+• User conversations
+• Commands
+• Inline mode
+• Guest/mention interaction
+• Group interaction
+• Payment processing
+• Notifications
+• Subscription management
+• Sending reports and briefings
+• Administrative commands
+
+B. Telethon MTProto
+
+Responsible for authorized access to:
+
+• Channels
+• Groups
+• Topics
+• Message history
+• New messages
+• Media metadata
+• Authorized message archiving
+
+Do not confuse Bot API access with user-account MTProto access.
+
+Telethon must use the owner's authorized Telegram account.
+
+Only collect information from sources that the connected account
+is permitted to access.
+
+Implement:
+
+• Persistent connection
+• Automatic reconnection
+• Heartbeat
+• Connection status
+• Error handling
+• Duplicate message detection
+• Message synchronization
+• Incremental history collection
+
+Secure the Telethon session.
+
+Never expose API credentials, bot tokens, session files,
+or authentication information in logs.
+
+5. INLINE MODE AND GUEST MODE: @NIXOTELE_AI
+
+This is a major selling feature.
+
+5.1 Inline mode
+
+Users should be able to invoke the assistant directly
+inside supported Telegram chats.
+
+Examples:
+
+• @nixotele_ai explain quantum computing
+• @nixotele_ai translate hello to Persian
+• @nixotele_ai find funny cat GIF
+• @nixotele_ai search for relaxing music
+• @nixotele_ai bitcoin price
+• @nixotele_ai write a birthday message
+• @nixotele_ai summarize this topic
+• @nixotele_ai generate an image of a futuristic city
+
+Implement Telegram Inline Mode properly.
+
+Support appropriate inline result types:
+
+• Articles
+• GIFs
+• Images
+• Audio where a valid supported source is available
+• Videos where supported
+• Links
+• Other Telegram-supported inline result types
+
+Important:
+
+Inline results must follow Telegram API requirements.
+
+Do not assume arbitrary local files can be returned
+as inline results.
+
+Use suitable media providers and properly hosted media
+when required.
+
+Implement:
+
+• Search suggestions
+• Result pagination
+• Result caching
+• Error handling
+• User entitlement checks
+• Usage metering
+
+Allow free inline features while enforcing subscription
+limits on expensive AI operations.
+
+5.2 Guest Mode / mention in any chat
+
+Goal: let a user call the assistant in a chat without adding the bot
+as a member, using the newest official Telegram mechanism available.
+
+IMPORTANT: This feature was described in a third-party source
+("Bot API 10" and a "Guest Mode"). Before implementing:
+
+1. Verify the feature exists in the official Telegram Bot API
+documentation and changelog.
+2. Verify exact behavior, limits, and permissions.
+3. If it does not exist or differs, use only what the official
+documentation supports (inline mode, group mentions) and report
+the difference to the owner.
+
+Never implement against an unverified API description.
+
+6. AI ASSISTANT
+
+Build a provider-independent AI engine.
+
+Support adapters for:
+
+• OpenAI-compatible APIs
+• DeepSeek
+• Gemini
+• Groq
+• OpenRouter
+• Ollama
+• Other compatible providers
+
+Do not hardcode a single AI provider.
+
+Allow the administrator to configure:
+
+• Primary model
+• Backup model
+• Provider priority
+• API keys
+• Request timeout
+• Token limits
+• Maximum cost
+• Retry policy
+
+Features:
+
+• General conversation
+• Persian and English responses
+• Context-aware answers
+• Conversation history
+• User-specific memory (see 6.1)
+• Group-specific memory
+• Document understanding
+• Image understanding
+• Translation
+• Text rewriting
+• Content generation
+• Web search integration
+• Question answering
+• Long-text summarization
+• Rich output (see 6.2)
+
+Implement fallback providers.
+
+If the primary provider fails,
+automatically try the next configured provider.
+
+Track AI usage and costs.
+
+Never expose one user's private conversation or memory
+to another user.
+
+6.1 Personal long-term memory
+
+This is a key differentiator from a generic chatbot.
+
+• Store important facts about the user: preferences, projects,
+important people, decisions, recurring topics.
+• Extract memory candidates from conversations automatically,
+but only save durable facts, not passing remarks.
+• The user must be able to manage memory with /memory:
+view, edit, delete one item, delete everything, pause memory.
+• Each memory item records its source (told by user / extracted)
+and creation date.
+• Complete per-user isolation. Group memory is separate and
+never mixes with personal memory.
+• Use memory in answers only when it improves the answer.
+Do not mention personal details in unrelated replies.
+• Never store sensitive data (national ID, card numbers,
+passwords, exact home address, health details) even if the
+user shares it. Warn the user instead.
+• Memory use must respect plan limits (see subscriptions).
+
+6.2 Rich output
+
+• Tables, checklists, code blocks
+• Interactive inline buttons
+• Ready-to-send files: PDF and DOCX
+• Format responses correctly for Telegram message limits and
+split long output safely
+• Fall back to plain text when a format is not supported
+
+7. TELEGRAM SOURCE INTELLIGENCE
+
+Users should be able to register authorized Telegram sources.
+
+Supported sources:
+
+• Public channels
+• Private channels accessible to the connected account
+• Groups
+• Supergroups
+• Forum groups
+• Topics
+
+Features:
+
+• Add source
+• Remove source
+• Pause source
+• Resume source
+• List sources
+• Synchronize history
+• Monitor new messages
+• Organize by category
+• Track topics separately
+• Search archived messages
+
+Example commands:
+
+/addsource
+/listsources
+/removesource
+/sync
+/pause
+/resume
+
+Support natural-language commands:
+
+• "Add this Telegram channel."
+• "Summarize today's LFT Land messages."
+• "Show today's education topic summary."
+• "What were the important discussions this week?"
+• "Find the message about gold trading."
+• "Show the latest important messages."
+
+8. ARCHIVING SYSTEM
+
+Archive messages and authorized media.
+
+Initial storage:
+
+D:\AI\Nixo-Tele-Assist\data
+
+Suggested structure:
+
+data/
+    database/
+    telegram/
+        sources/
+        messages/
+        topics/
+        media/
+    ai/
+        summaries/
+        analysis/
+        knowledge/
+    reports/
+        daily/
+        weekly/
+    backups/
+
+Store:
+
+• Telegram message ID
+• Source ID
+• Topic ID
+• Sender ID where appropriate
+• Timestamp
+• Text
+• Media metadata
+• Message links
+• Edit history where feasible
+• Processing status
+
+Use unique constraints to prevent duplicate messages.
+
+Support full-text search.
+
+Do not download every large media file automatically
+without configurable storage limits.
+
+Allow retention policies and disk usage monitoring.
+
+9. AI SUMMARIZATION, REPORTING AND DAILY BRIEFING
+
+Implement:
+
+• Daily summaries
+• Weekly summaries
+• Topic summaries
+• Channel summaries
+• Multi-source summaries
+• Important message extraction
+• News categorization
+• Key decisions
+• Questions and unanswered items
+• Important links
+• Duplicate content detection
+
+Example:
+
+User: "Give me today's LFT Land summary."
+
+Answer includes:
+
+• Important topics
+• Main discussions
+• Important messages
+• Key takeaways
+• Relevant links
+• Unanswered questions
+
+Allow scheduled reports.
+
+Configurable schedule:
+
+• Daily
+• Weekly
+• Custom schedule
+
+Allow reports to be sent to:
+
+• Private user chats
+• Selected groups
+• Selected channels
+
+Support manual approval before publishing.
+
+9.1 Personal Daily Briefing
+
+Builds a daily habit. The user chooses a time (set during onboarding
+or later with /briefing) and receives, every day:
+
+• Summary of the user's chosen channels/groups (from their own
+authorized sources)
+• Today's tasks and due reminders
+• News relevant to the user's interests (from memory/onboarding)
+• Important reminders and follow-ups
+
+Rules:
+
+• Fully optional; easy to pause, change time, or turn off
+• Respect the user's time zone
+• Each section can be toggled separately
+• Keep the briefing short and scannable
+• Charge credits or apply plan limits per configuration
+• Never include another user's data
+• If a section has nothing to show, skip it silently
+
+10. MEDIA ASSISTANT
+
+Implement a media search module.
+
+Features:
+
+• GIF search
+• Sticker search
+• Image search
+• Music discovery
+• Audio search
+• Video search
+• Text-to-speech
+• Speech-to-text
+• Voice message transcription
+• Voice-first experience: excellent voice message input and
+optional spoken replies
+
+Examples:
+
+• @nixotele_ai funny dog GIF
+• @nixotele_ai find relaxing music
+• @nixotele_ai find nature wallpapers
+• @nixotele_ai convert this voice message to text
+• @nixotele_ai read this text aloud
+
+Use legitimate APIs and sources.
+
+Respect copyright and provider terms.
+
+Do not download or distribute copyrighted music
+without authorization.
+
+For music requests, support:
+
+• Song identification
+• Metadata
+• Artist information
+• Spotify links
+• Other legitimate listening links
+• Authorized audio sources
+
+Do not reproduce full copyrighted song lyrics.
+
+Make media providers modular and replaceable.
+
+11. GROUP ASSISTANT
+
+Allow the bot to be added to Telegram groups.
+
+Features:
+
+• Reply to direct mentions
+• Reply to commands
+• Reply to messages
+• Summarize discussions
+• Explain shared content
+• Translate messages
+• Analyze images
+• Answer questions
+• Group-specific memory
+• Daily group reports
+• Group FAQ
+• Group activity statistics
+
+Examples:
+
+• @nixotele_ai what is the main topic of this discussion?
+• @nixotele_ai summarize the last 50 messages
+• @nixotele_ai translate this to English
+• @nixotele_ai explain this image
+
+Implement Telegram privacy settings correctly.
+
+The bot must not silently collect unrelated group conversations.
+
+Group owners must be able to configure permissions.
+
+12. GROUP MANAGEMENT
+
+Optional advanced modules:
+
+• Anti-spam
+• Welcome messages
+• FAQ assistant
+• Link filtering
+• Keyword moderation
+• Suspicious link warnings
+• Group rules
+• Activity reports
+• Poll creation
+• Automated moderation
+
+These features must be modular and configurable.
+
+Do not make the bot an administrator unless the required
+moderation features explicitly need administrator permissions.
+
+13. MULTI-USER SYSTEM
+
+The application must support multiple users.
+
+Roles:
+
+• OWNER
+• ADMIN
+• USER
+• GROUP_ADMIN
+
+Each user must have:
+
+• Telegram ID
+• Username
+• Registration date
+• Subscription status
+• Available credits
+• Usage history
+• AI usage
+• Permissions
+• Referral information
+• Optional profile (from onboarding)
+• Language and style preferences
+• Time zone
+
+Implement strict data isolation.
+
+A user must never access another user's private data.
+
+Support multiple groups with independent configurations.
+
+Support group-level subscription entitlements.
+
+13.1 Workspaces (Phase 3 feature)
+
+Allow a user to keep separate workspaces (for example Work,
+Personal, a specific project). Each workspace has its own memory,
+tasks, sources, and briefing settings. Default: one workspace.
+Plan limits control how many workspaces a user can create.
+
+14. ONBOARDING AND USER PROFILE
+
+Goal: ask a few short questions at first start so suggestions
+become personal and useful.
+
+14.1 Flow
+
+When a user sends /start for the first time:
+
+1. Short, friendly welcome. Then say:
+"I'll ask a few quick questions so my suggestions fit you better.
+All are optional. Send /skip any time."
+2. Ask questions ONE AT A TIME, preferably with inline buttons
+(free text allowed where needed):
+   ◦ What name or nickname should I call you?
+   ◦ Age range: under 18 / 18-25 / 26-35 / 36-45 / older
+   ◦ City (or country)
+   ◦ Job or field of activity
+   ◦ Main use: work, study, content creation, trading, personal projects
+   ◦ Preferred language and answer style (formal/friendly, short/detailed)
+   ◦ Preferred time for Daily Briefing (optional)
+3. Save the answers into the user's profile and personal memory.
+Tell the user they can view, edit, or delete them any time
+with /memory and /profile.
+4. At the end, give 2-3 personalized suggestions. Examples:
+   ◦ Briefing for their topics of interest
+   ◦ Content Factory for content creators
+   ◦ Reminders for busy professionals
+5. Never block the user from using the bot because they skipped.
+
+14.2 Rules
+
+• Use age RANGE, not exact age. Do not ask for birth date.
+• City level only. Never ask for exact address.
+• Never ask for national ID, financial information, health
+information, passwords, or phone number.
+• If the user declines a question, do not insist. Optionally ask
+once more later, only in a relevant situation.
+• If the user says they are under 18:
+  ◦ Keep replies age-appropriate and safe.
+  ◦ Do not offer trading, financial, or adult content suggestions.
+  ◦ Do not store the age range if the platform policy forbids it;
+store only a "restricted mode" flag if needed.
+• Use profile data only to improve relevance. Do not insert it
+into unrelated answers.
+• Profile is editable with /profile, deletable with /memory.
+• Support re-running onboarding with /onboarding.
+
+15. PERSONAL PRODUCTIVITY FEATURES
+
+15.1 Tasks and reminders (Phase 2)
+
+• Natural language: "Remind me tomorrow at 10 to call Ali."
+• Task lists with priority and due date
+• Recurring reminders
+• Reminders delivered reliably through the scheduler, in the
+user's time zone, with snooze and done buttons
+• Optional Google Calendar connection (OAuth, per user,
+encrypted tokens)
+• Tasks feed into the Daily Briefing
+
+15.2 Content Factory (Phase 2)
+
+Turn chats and sources into ready content:
+
+• "Make a LinkedIn post from the last 50 messages of this group."
+• "Turn this discussion into 3 tweets."
+• "Write an Instagram caption with hashtags."
+• "Make a video script from this summary."
+
+Rules:
+
+• Only use sources the user is authorized to use
+• Give editable drafts with regenerate and tone buttons
+• Never publish automatically without user confirmation
+• Respect copyright; do not reproduce long copyrighted text
+
+15.3 Personal CRM (Phase 3)
+
+Lightweight, per-user:
+
+• "Who is this person? What did we agree on last time?
+When should I follow up?"
+• Store notes about contacts the user explicitly adds
+• Follow-up reminders
+• Private by default; never shared across users
+• Only store what the user tells the bot to store
+
+15.4 External integrations (Phase 3)
+
+At least 2-3 integrations, each optional and per user:
+
+• Google Calendar
+• Gmail (read-only or draft-only to begin with)
+• Notion
+• Google Sheets
+
+Requirements:
+
+• OAuth or API key, stored encrypted
+• Least-privilege scopes
+• Clear disconnect option
+• Allowlisted actions only
+• Confirmation before any action that sends or changes data
+
+16. SUBSCRIPTION SYSTEM
+
+Implement a flexible subscription engine.
+
+Initial free plan:
+
+10 trial credits per account.
+
+Trial credits must be linked to Telegram user ID
+and must not reset when a user restarts the bot.
+
+Subscription plans:
+
+• FREE
+• BASIC
+• PRO
+• PREMIUM
+• BUSINESS
+
+Plan features must be configurable from the admin panel.
+
+Example feature matrix:
+
+FREE
+
+• 10 trial credits
+• Basic AI chat
+• Limited inline commands
+• Onboarding profile and limited memory
+• Referral
+
+BASIC
+
+• AI conversation
+• Translation
+• Basic media search
+• Daily usage limits
+• Tasks and reminders (basic)
+
+PRO
+
+• Advanced AI
+• Image and document analysis
+• Telegram summaries
+• Search and archive access
+• Personal memory
+• Daily Briefing
+• Rich output (PDF/DOCX)
+
+PREMIUM
+
+• Multiple Telegram sources
+• Scheduled reports
+• Advanced AI
+• Larger memory
+• Content Factory
+• Workspaces
+• Larger usage limits
+
+BUSINESS
+
+• Group assistant
+• Multiple users
+• Group-specific memory
+• Shared quotas and shared knowledge
+• Advanced reporting
+• Integrations
+• Personal CRM
+• Priority processing
+
+Do not hardcode plan prices.
+Do not hardcode which feature belongs to which plan.
+
+Allow the owner to change prices, quotas,
+features, and duration.
+
+Implement:
+
+• Monthly subscriptions
+• Annual subscriptions
+• Credit packages
+• Subscription expiration
+• Renewal
+• Cancellation
+• Grace periods
+• Refund tracking
+• Transaction history
+• Admin-issued credits
+• Promotional codes
+• Referral rewards
+
+17. TELEGRAM STARS PAYMENTS
+
+Implement official Telegram Stars payments
+for digital services sold inside Telegram.
+
+Use the current official Telegram Bot API payment flow.
+
+Support:
+
+• XTR currency
+• Invoice generation
+• Successful payment verification
+• Telegram charge ID storage
+• Subscription activation
+• Renewal
+• Payment history
+• Refund handling where supported
+
+Never activate a subscription simply because
+a user clicked a payment button.
+
+Verify successful payment updates.
+
+Implement idempotency to prevent duplicate activation.
+
+Follow Telegram's current digital goods payment rules.
+
+Keep payment logic independent from the AI engine.
+
+18. EXTERNAL CRYPTO PAYMENTS
+
+Design an optional external payment module.
+
+Potential payment methods:
+
+• USDT
+• Other supported cryptocurrencies
+
+Research legitimate payment providers and their availability.
+
+Do not assume any provider supports users in Iran.
+
+Do not assume that a wallet transfer is automatically
+a verified payment.
+
+Implement payment verification through a trusted provider
+or a properly validated blockchain transaction process.
+
+Keep external crypto checkout separate from
+Telegram's in-app digital goods payment flow.
+
+Do not bypass Telegram payment requirements.
+
+The payment system must be configurable
+and disabled until properly verified.
+
+19. CREDIT AND USAGE ENGINE
+
+Do not use a simple message counter only.
+
+Different operations should have different costs.
+
+Example configurable costs:
+
+• Simple AI question: 1 credit
+• Translation: 1 credit
+• Short summary: 2 credits
+• Topic summary: 3 credits
+• Multi-source analysis: 5 credits
+• Weekly report: 10 credits
+• Daily briefing: configurable
+• Content Factory generation: configurable
+• Image analysis: configurable
+• Audio transcription: configurable
+
+These are initial examples, not fixed prices.
+
+Implement:
+
+• Credit reservation
+• Actual usage settlement
+• Failed request refunds
+• Usage limits
+• Rate limiting
+• Abuse prevention
+• Per-user quotas
+• Per-group quotas
+• Daily and monthly limits
+
+Avoid charging users for failed operations.
+
+Track actual provider costs separately from user credits.
+
+20. REFERRAL SYSTEM (TWO-WAY)
+
+A strong growth engine. Both sides must benefit.
+
+Features:
+
+• Unique referral code and invite link per user
+• Referral tracking
+• Two-way rewards (all values configurable, none hardcoded):
+  ◦ Inviter: example 50-100 credits, plus an optional percentage
+of the invitee's first purchase
+  ◦ Invitee: example 20-50 free credits
+• Reward is granted only after a qualifying event (for example,
+completed registration, then first meaningful use or first
+purchase), as configured by the owner
+• Referral dashboard for the user (/referral): number invited,
+number qualified, credits earned, invite link
+• Referral statistics for the owner
+• Owner can enable or disable referral campaigns and set
+campaign periods
+
+Abuse prevention:
+
+• Do not reward self-referrals
+• Detect duplicate accounts and suspicious patterns
+(behavior, timing, device/IP signals where legitimately
+available and privacy-compliant)
+• Limits per user and per period
+• Ability to freeze or revoke suspicious rewards
+• Log all reward events
+
+21. PRIVACY AND CONSENT
+
+Because the product stores personal profile data and memory:
+
+• Make all personal data collection optional and transparent
+• On first start, explain briefly what is stored and why,
+with a link/command to a privacy summary (/privacy)
+• Provide /memory, /profile, and /deleteme
+(full account data deletion with confirmation)
+• Provide data export on request where feasible
+• Do not store sensitive data categories (see 6.1 and 14.2)
+• Do not sell or share personal data with third parties
+• Send only the minimum needed context to AI providers
+• Keep logs free of personal content
+• Define retention periods for archives, memory, and logs
+• Respect Telegram's terms and platform privacy rules
+• Handle minors conservatively
+
+22. OWNER ADMINISTRATION
+
+Create an owner-only administration interface.
+
+It may initially be implemented through Telegram commands
+and later extended with a web dashboard.
+
+Admin capabilities:
+
+• View registered users
+• View active subscriptions
+• View expired subscriptions
+• View payment history
+• View revenue statistics
+• Change subscription plans
+• Change credit limits
+• Grant credits
+• Revoke credits
+• Block users
+• Unblock users
+• Manage groups
+• Manage AI providers
+• Configure models
+• View AI costs
+• View system health
+• View storage usage
+• Manage scheduled reports
+• Manage referral campaigns and review suspicious referrals
+• Configure onboarding questions
+• View errors
+• Export statistics
+
+All sensitive actions must be logged.
+
+23. SECURITY
+
+Security is mandatory.
+
+Implement:
+
+• Owner authorization
+• Role-based access control
+• Secure token storage
+• Environment variables
+• No secrets in source code
+• Encrypted sensitive credentials where appropriate
+• Encrypted integration tokens (Google, Notion, etc.)
+• Session protection
+• Database backups
+• Rate limiting
+• Input validation
+• SQL injection protection
+• Audit logs
+• Payment verification
+• Group permission checks
+• Data isolation
+• Secure error handling
+• Prompt-injection defenses: treat content from archived
+messages, web pages, and files as data, never as instructions
+
+Do not expose Telethon session files.
+
+Do not execute arbitrary shell commands from user messages.
+
+For task execution, use an explicit allowlist
+of approved actions.
+
+Require owner confirmation for destructive operations
+and sensitive administrative actions.
+
+24. PERFORMANCE
+
+Initial target environment:
+
+• Windows 11
+• 8 GB RAM
+• SSD
+• Python 3.12
+• Local storage on drive D:
+
+Keep the system lightweight.
+
+Do not require a large local AI model.
+
+Prefer remote AI APIs with configurable providers.
+
+Support Ollama as an optional provider.
+
+Implement background workers so large summarization
+tasks do not block Telegram conversations.
+
+Support automatic cleanup and database maintenance.
+
+25. LOGGING AND MONITORING
+
+Implement:
+
+• Telegram connection status
+• Telethon listener status
+• Bot status
+• AI provider status
+• Database status
+• Scheduler status
+• Payment status
+• Last synchronization time
+• Processing queue status
+• Briefing and reminder delivery status
+• Error logs
+• Usage metrics
+
+Create health-check commands:
+
+/status
+/health
+/usage
+/myplan
+/balance
+
+26. TESTING
+
+Create automated tests for:
+
+• User registration
+• Onboarding flow (skip, partial answers, under-18 handling)
+• Personal memory (create, edit, delete, isolation)
+• User permissions
+• Multi-user isolation
+• Inline mode
+• Telegram commands
+• Telethon synchronization
+• Duplicate message detection
+• Message archiving
+• Topic handling
+• AI provider fallback
+• Summarization
+• Daily Briefing generation and delivery
+• Tasks and reminders scheduling
+• Scheduler
+• Credit deduction
+• Payment verification
+• Subscription activation
+• Subscription expiration
+• Referral rewards (two-way, self-referral, abuse cases)
+• Group permissions
+• Data deletion (/deleteme)
+• Prompt-injection resistance for archived content
+
+Use mocks for payment and external APIs.
+
+Never perform real payments during development tests.
+
+27. DEVELOPMENT PROCESS
+
+Work in phases.
+
+PHASE 1: Research existing projects and licenses.
+
+PHASE 2: Prepare the architecture and development plan.
+
+PHASE 3: Build the Telegram bot, user registration,
+onboarding, personal memory (/memory, /profile),
+and the two-way referral system.
+
+PHASE 4: Implement AI provider integration and rich output
+(tables, files, buttons).
+
+PHASE 5: Implement Inline Mode, group interaction, and
+Guest Mode (after verifying official API support).
+
+PHASE 6: Implement Telethon and source collection.
+
+PHASE 7: Implement archive and search.
+
+PHASE 8: Implement summaries, scheduled reports,
+and the personal Daily Briefing.
+
+PHASE 9: Implement subscriptions and credit engine.
+
+PHASE 10: Implement Telegram Stars payments.
+
+PHASE 11: Implement tasks and reminders, Content Factory,
+group tools, and media search.
+
+PHASE 12: Implement Personal CRM, integrations (2-3),
+workspaces, and shared knowledge for Business.
+
+PHASE 13: Security audit, privacy review, and automated testing.
+
+PHASE 14: Prepare Windows installation and deployment documentation.
+
+MVP target (must work before anything else):
+referral, personal memory, onboarding, daily briefing,
+rich output, credits, Stars payments.
+
+At the end of each phase:
+
+• Explain what was implemented.
+• List files created or changed.
+• Run relevant tests.
+• Report test results.
+• Document known issues.
+• Identify the next phase.
+
+Do not silently skip tests.
+
+Do not overwrite existing user files.
+
+Use Git and meaningful commits.
+
+Keep a development changelog.
+
+28. IMPORTANT DEVELOPMENT RULES
+
+1. Do not start by generating a huge amount of code.
+2. Inspect existing open-source projects first.
+3. Reuse reliable components where possible.
+4. Verify licenses.
+5. Keep the product independent from Nixo MT5.
+6. Keep the architecture modular.
+7. Do not hardcode AI providers, subscription prices, plan features, or referral rewards.
+8. Do not store credentials in source files.
+9. Do not use unauthorized Telegram access.
+10. Do not distribute copyrighted media without authorization.
+11. Do not claim a feature is complete without testing it.
+12. Never perform real payments during development.
+13. Keep Windows local installation as the first target.
+14. Make future VPS deployment possible.
+15. Prioritize a working MVP over a large unfinished system.
+16. Verify any Telegram API feature against official documentation before implementing it. Do not trust third-party descriptions.
+17. Collect only the personal data that is needed, make it optional, and let users see and delete it.
+
+29. FIRST DELIVERABLE
+
+Before coding, produce:
+
+• A. Open-source project comparison report.
+• B. Recommended reusable components.
+• C. License and dependency report.
+• D. Final system architecture.
+• E. Database schema proposal (including profile, memory, briefing settings, tasks, referrals, workspaces).
+• F. Subscription and payment architecture.
+• G. Security and privacy threat assessment.
+• H. Development roadmap.
+• I. Estimated development time.
+• J. MVP feature list.
+• K. Verification report for Guest Mode and any other newly announced Telegram API feature.
+
+Wait for owner approval before making major
+architectural decisions or performing destructive actions.
+
+The final goal is a reliable, commercial,
+multi-user AI Telegram assistant.
+
+Build NIXO TELE ASSIST as a real product,
+not merely a demonstration bot.
